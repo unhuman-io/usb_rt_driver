@@ -88,9 +88,13 @@ static void usb_rt_delete(struct kref *kref)
 	struct usb_rt *dev = to_usb_rt_dev(kref);
 
 	kfree(dev->text_api_buffer);
-	usb_free_coherent(dev->bulk_in_urb->dev, dev->bulk_in_size,
-			  dev->bulk_in_buffer, dev->bulk_in_urb->transfer_dma);
-	usb_free_urb(dev->bulk_in_urb);
+	/* a probe that failed may not have got as far as these */
+	if (dev->bulk_in_urb) {
+		if (dev->bulk_in_buffer)
+			usb_free_coherent(dev->udev, dev->bulk_in_size,
+					  dev->bulk_in_buffer, dev->bulk_in_urb->transfer_dma);
+		usb_free_urb(dev->bulk_in_urb);
+	}
 	usb_put_intf(dev->interface);
 	usb_put_dev(dev->udev);
 	kfree(dev);
@@ -709,7 +713,9 @@ static int usb_rt_probe(struct usb_interface *interface,
 	   is the current convention */
 
 	retval = 0;
+	/* without endpoints the endpoint array is NULL */
 	if (interface->cur_altsetting->desc.bInterfaceNumber == 0 &&
+		interface->cur_altsetting->desc.bNumEndpoints >= 2 &&
 		usb_endpoint_is_bulk_in(&interface->cur_altsetting->endpoint[0].desc) &&
 		usb_endpoint_is_bulk_out(&interface->cur_altsetting->endpoint[1].desc)) {
 		// realtime interface
@@ -728,7 +734,7 @@ static int usb_rt_probe(struct usb_interface *interface,
 				goto error;
 		}
 	} else {
-		retval = 1;
+		retval = -ENODEV;
 	}
 	if (retval) {
 		dev_err(&interface->dev,
