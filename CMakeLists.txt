@@ -1,11 +1,11 @@
-cmake_minimum_required(VERSION 3.0)
+cmake_minimum_required(VERSION 3.5)
 project(usb_rt_driver)
 include(GNUInstallDirs)
 
 SET(CPACK_GENERATOR "DEB")
 set(CPACK_PACKAGE_CONTACT "Lee Magnusson")
 set(CPACK_DEBIAN_PACKAGE_DEPENDS "dkms, udev")
-set(CPACK_PACKAGE_VERSION 0.8.0)
+set(CPACK_PACKAGE_VERSION 0.8.1)
 set(VERSION ${CPACK_PACKAGE_VERSION})
 EXECUTE_PROCESS( COMMAND uname -m COMMAND tr -d '\n' OUTPUT_VARIABLE ARCH)
 set(CPACK_SYSTEM_NAME ${ARCH})

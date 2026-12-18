@@ -17,6 +17,15 @@
 #include <linux/usb.h>
 #include <linux/mutex.h>
 #include <linux/poll.h>
+#include <linux/version.h>
+
+/*
+ * sysfs_emit() appeared in Linux 5.10. Older kernels are still in use on boards this
+ * driver is for (NVIDIA L4T R32 on the Jetson Nano is 4.9).
+ */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
+#define sysfs_emit(buf, ...) scnprintf(buf, PAGE_SIZE, __VA_ARGS__)
+#endif
 #include "usb_rt_version.h"
 
 MODULE_VERSION(USB_RT_VERSION_STRING);
@@ -79,9 +88,13 @@ static void usb_rt_delete(struct kref *kref)
 	struct usb_rt *dev = to_usb_rt_dev(kref);
 
 	kfree(dev->text_api_buffer);
-	usb_free_coherent(dev->bulk_in_urb->dev, dev->bulk_in_size,
-			  dev->bulk_in_buffer, dev->bulk_in_urb->transfer_dma);
-	usb_free_urb(dev->bulk_in_urb);
+	/* a probe that failed may not have got as far as these */
+	if (dev->bulk_in_urb) {
+		if (dev->bulk_in_buffer)
+			usb_free_coherent(dev->udev, dev->bulk_in_size,
+					  dev->bulk_in_buffer, dev->bulk_in_urb->transfer_dma);
+		usb_free_urb(dev->bulk_in_urb);
+	}
 	usb_put_intf(dev->interface);
 	usb_put_dev(dev->udev);
 	kfree(dev);
@@ -613,7 +626,7 @@ static ssize_t text_api_show(struct device *dev, struct device_attribute *attr, 
 					return -EINVAL;
 				}
 				// dev_info(&intf->dev, "long packet: %d %d %d\n", total_length, packet_number, total_count_received);
-				memcpy(buf, buf + header_size, total_count_received);
+				memmove(buf, buf + header_size, total_count_received);
 				while (total_length > total_count_received) {
 					// assemble multiple packets
 					char * new_buf = buf+total_count_received;
@@ -627,7 +640,7 @@ static ssize_t text_api_show(struct device *dev, struct device_attribute *attr, 
 						return retval;
 					total_count_received += count_received - header_size;
 					// dev_info(&intf->dev, "long packet2: %d %d %d\n", total_length, count_received, total_count_received);
-					memcpy(new_buf, new_buf+header_size, count_received-header_size);
+					memmove(new_buf, new_buf+header_size, count_received-header_size);
 					// ignoring packet_number
 				}
 				count_received = total_count_received;
@@ -700,7 +713,9 @@ static int usb_rt_probe(struct usb_interface *interface,
 	   is the current convention */
 
 	retval = 0;
+	/* without endpoints the endpoint array is NULL */
 	if (interface->cur_altsetting->desc.bInterfaceNumber == 0 &&
+		interface->cur_altsetting->desc.bNumEndpoints >= 2 &&
 		usb_endpoint_is_bulk_in(&interface->cur_altsetting->endpoint[0].desc) &&
 		usb_endpoint_is_bulk_out(&interface->cur_altsetting->endpoint[1].desc)) {
 		// realtime interface
@@ -719,7 +734,7 @@ static int usb_rt_probe(struct usb_interface *interface,
 				goto error;
 		}
 	} else {
-		retval = 1;
+		retval = -ENODEV;
 	}
 	if (retval) {
 		dev_err(&interface->dev,
